@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<title>Concept Gap Mapper Demo</title>
+<style>
+ body { font-family: system-ui, Arial; margin: 2rem; background:#0f1115; color:#e3e7ec; }
+ h1 { font-size: 1.6rem; }
+ .card { background:#1e2430; padding:1rem 1.2rem; border-radius:10px; margin-bottom:1rem; box-shadow:0 2px 6px rgba(0,0,0,.4); }
+ input, textarea { width:100%; padding:.6rem; margin-top:.3rem; border-radius:6px; border:1px solid #394150; background:#12161d; color:#e3e7ec; }
+ button { background:#6366f1; color:#fff; border:none; padding:.6rem 1rem; border-radius:6px; cursor:pointer; font-weight:600; }
+ button:hover { background:#4f46e5; }
+ code { background:#2a3140; padding:2px 4px; border-radius:4px; }
+ .steps-list { list-style:none; padding-left:0; }
+ .steps-list li { padding:4px 0; border-bottom:1px solid #2a3140; }
+ .feedback { background:#253043; padding:.7rem .9rem; border-radius:8px; margin-top:.6rem; }
+ .tag { display:inline-block; background:#374151; padding:2px 8px; border-radius:999px; font-size:.7rem; letter-spacing:.5px; text-transform:uppercase; }
+ .row { display:flex; gap:1rem; flex-wrap:wrap; }
+ .col { flex:1 1 320px; }
+ a { color:#8ab4ff; }
+ .tiny { font-size:.7rem; opacity:.7; }
+ .diff-line { font-family: monospace; font-size:.75rem; margin:2px 0; }
+ .tok-add { background:#064420; color:#a6f4c5; padding:1px 3px; border-radius:3px; }
+ .tok-rem { background:#4b1d1d; color:#f9b1b1; padding:1px 3px; border-radius:3px; text-decoration:line-through; opacity:.75; }
+ .tok-same { opacity:.55; }
+ .mastery-container { display:flex; flex-direction:column; gap:6px; }
+ .bar { background:#2a3140; border-radius:6px; position:relative; height:10px; }
+ .bar > span { display:block; height:100%; border-radius:6px; background:linear-gradient(90deg,#6366f1,#4ade80); }
+ .badge { background:#ffb347; color:#222; padding:2px 6px; border-radius:6px; font-size:.6rem; font-weight:600; margin-right:4px; }
+ .panel { background:#1b212b; padding:.6rem .75rem; border-radius:8px; margin-top:.6rem; }
+ .confidence-bar { background:#2a3140; height:8px; border-radius:4px; position:relative; margin-top:4px; }
+ .confidence-bar span { display:block; height:100%; border-radius:4px; background:linear-gradient(90deg,#16a34a,#4ade80); }
+ .mono { font-family:monospace; font-size:.7rem; }
+ details { background:#222a35; padding:.4rem .6rem; border-radius:6px; margin-top:.4rem; }
+ details summary { cursor:pointer; font-weight:600; }
+ .alt-path { background:#253043; padding:.4rem .5rem; border-radius:6px; margin:.35rem 0; }
+ .undo-btn { background:#f87171; margin-top:.5rem; }
+ .undo-btn:hover { background:#ef4444; }
+</style>
+</head>
+<body>
+  <h1>Concept Gap Mapper – Live Demo</h1>
+  <div class="card">
+    <h2>1. Start Session</h2>
+    <label>Problem Expression</label>
+  <input id="problem" value="x^2-5x+6=0"/>
+    <button onclick="startSession()">Start</button>
+    <div id="sessionInfo" class="tiny"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Submit Step</h2>
+    <input id="stepInput" placeholder="Enter your next algebra step"/>
+    <button onclick="submitStep()">Send Step</button>
+  </div>
+
+  <div class="row">
+    <div class="card col">
+      <h3>Steps</h3>
+      <ul id="steps" class="steps-list"></ul>
+      <div id="diffs" class="panel"><strong>Diffs</strong><div id="diffContent" style="margin-top:.4rem;"></div></div>
+    </div>
+    <div class="card col">
+      <h3>Latest Feedback</h3>
+      <div id="feedbackBox" class="feedback">No feedback yet.</div>
+      <div id="planner" class="panel" style="display:none;">
+        <strong>Next Step Planner</strong>
+        <div id="plannerStatus" class="tiny" style="margin-top:4px;"></div>
+        <div id="plannerSuggested" style="margin-top:6px;"></div>
+        <div id="plannerConfidence" style="margin-top:6px;"></div>
+        <div id="plannerPlan" style="margin-top:6px;"></div>
+        <div id="plannerPaths" style="margin-top:6px;"></div>
+        <div id="plannerUndo" style="margin-top:6px;"></div>
+        <div id="plannerFallback" style="margin-top:6px;"></div>
+        <div id="plannerExtraneous" style="margin-top:6px;"></div>
+      </div>
+      <div id="gamification" class="panel"><strong>Progress</strong><div class="tiny" id="streakLine">Streak: 0</div><div id="badges"></div></div>
+    </div>
+    <div class="card col">
+      <h3>Analysis (Raw)</h3>
+      <pre id="analysis" style="white-space:pre-wrap;font-size:.75rem;max-height:300px;overflow:auto;"></pre>
+      <div class="panel"><strong>Mastery</strong><div id="mastery" class="mastery-container"></div></div>
+    </div>
+  </div>
+
+<script>
+let sessionId = null;
+async function startSession(){
+  const problem = document.getElementById('problem').value.trim();
+  const r = await fetch('/session/start', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({problem})});
+  const data = await r.json();
+  sessionId = data.session_id; document.getElementById('sessionInfo').innerText = 'Session: '+sessionId;
+  document.getElementById('steps').innerHTML='';
+  document.getElementById('feedbackBox').innerText='No feedback yet.';
+  document.getElementById('analysis').innerText='';
+}
+async function submitStep(){
+  if(!sessionId) { alert('Start a session first'); return; }
+  const step = document.getElementById('stepInput').value.trim();
+  if(!step) return;
+  const r = await fetch(`/session/${sessionId}/step`, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({step})});
+  const data = await r.json();
+  render(data);
+  document.getElementById('stepInput').value='';
+}
+function render(data){
+  const s = data.session.steps;
+  const list = document.getElementById('steps');
+  list.innerHTML = s.map(x=>`<li><code>${x}</code></li>`).join('');
+  const fb = data.feedback;
+  document.getElementById('feedbackBox').innerHTML = `<div class='tag'>Motivation</div><br>${fb.motivational}<br><br><div class='tag'>Hint</div><br>${fb.hint}`;
+  renderPlanner(fb.next_step || {});
+  document.getElementById('analysis').innerText = JSON.stringify(data.analysis, null, 2);
+  renderDiffs(data.analysis.steps || []);
+  renderMastery(data.session.mastery || {});
+  renderGamification(data.session.gamification || {});
+}
+
+function renderDiffs(steps){
+  const container = document.getElementById('diffContent');
+  container.innerHTML = steps.map(st=>{
+    if(!st.diff) return '';
+    const ops = st.diff.operations.map(op=>{
+      if(op.op==='equal') return op.curr.map(t=>`<span class='tok-same'>${t}</span>`).join(' ');
+      if(op.op==='add') return op.curr.map(t=>`<span class='tok-add'>${t}</span>`).join(' ');
+      if(op.op==='remove') return op.prev.map(t=>`<span class='tok-rem'>${t}</span>`).join(' ');
+      if(op.op==='replace') return op.prev.map(t=>`<span class='tok-rem'>${t}</span>`).join(' ') + ' → ' + op.curr.map(t=>`<span class='tok-add'>${t}</span>`).join(' ');
+      return '';
+    }).join(' ');
+    return `<div class='diff-line'><strong>Step ${st.step_index}</strong>: ${ops}</div>`;
+  }).join('');
+}
+
+function renderMastery(mastery){
+  const el = document.getElementById('mastery');
+  const keys = Object.keys(mastery).sort();
+  el.innerHTML = keys.map(k=>{
+    const sc = mastery[k].score;
+    const pct = Math.round(sc*100);
+    return `<div><div class='tiny' style='margin-bottom:2px;'>${k} (${pct}%)</div><div class='bar'><span style='width:${pct}%;'></span></div></div>`;
+  }).join('') || '<div class="tiny">No mastery data yet.</div>';
+}
+
+function renderGamification(g){
+  document.getElementById('streakLine').innerText = 'Streak: ' + (g.streak ?? 0);
+  const bd = document.getElementById('badges');
+  bd.innerHTML = (g.badges||[]).map(b=>`<span class='badge'>${b}</span>`).join('');
+}
+
+function renderPlanner(ns){
+  const wrap = document.getElementById('planner');
+  if(!ns || !ns.status){ wrap.style.display='none'; return; }
+  wrap.style.display='block';
+  document.getElementById('plannerStatus').innerText = `Status: ${ns.status}`;
+  const sug = ns.suggested ? `<code>${ns.suggested}</code>` : '<span class="tiny">(none)</span>';
+  document.getElementById('plannerSuggested').innerHTML = `<div class='tag'>Suggested</div><div style='margin-top:4px;'>${sug}</div>`;
+  const confPct = Math.round((ns.confidence||0)*100);
+  document.getElementById('plannerConfidence').innerHTML = `<div class='tag'>Confidence</div><div class='confidence-bar'><span style='width:${confPct}%;'></span></div><div class='tiny'>${confPct}%</div>`;
+  // Primary plan
+  const plan = (ns.plan||[]).map(p=>`<div class='mono'>→ <strong>${p.action}</strong>: ${p.result}</div>`).join('');
+  document.getElementById('plannerPlan').innerHTML = `<div class='tag'>Plan</div>${plan || '<div class="tiny">(empty)</div>'}`;
+  // Alternative paths
+  const paths = (ns.paths||[]).filter(p=>p.length>1 || (ns.plan||[]).length===0 || p[0]?.action!== (ns.plan?.[0]?.action));
+  if(paths.length){
+    document.getElementById('plannerPaths').innerHTML = `<div class='tag'>Alt Paths</div>` + paths.map((pth,i)=>`<div class='alt-path'><div class='tiny'>Path ${i+1}</div>`+ pth.map(st=>`<div class='mono'>• ${st.action} ⇒ ${st.result}</div>`).join('') + '</div>').join('');
+  } else {
+    document.getElementById('plannerPaths').innerHTML = '';
+  }
+  // Undo suggestion
+  if(ns.undo_suggestion){
+    document.getElementById('plannerUndo').innerHTML = `<button class='undo-btn' onclick='applyUndo("${encodeURIComponent(ns.undo_suggestion)}")'>Undo to Previous</button>`;
+  } else {
+    document.getElementById('plannerUndo').innerHTML = '';
+  }
+  // Fallback hint
+  document.getElementById('plannerFallback').innerHTML = ns.fallback_hint ? `<div class='tag'>Fallback Hint</div><div style='margin-top:4px;'>${ns.fallback_hint}</div>` : '';
+  // Extraneous tokens
+  if(ns.extraneous_tokens && ns.extraneous_tokens.length){
+    document.getElementById('plannerExtraneous').innerHTML = `<div class='tag'>Extraneous</div><div class='tiny' style='margin-top:4px;'>New tokens: ${ns.extraneous_tokens.join(', ')}</div>`;
+  } else { document.getElementById('plannerExtraneous').innerHTML=''; }
+}
+
+function applyUndo(exprEncoded){
+  const expr = decodeURIComponent(exprEncoded);
+  document.getElementById('stepInput').value = expr;
+}
+</script>
+</body>
+</html>
